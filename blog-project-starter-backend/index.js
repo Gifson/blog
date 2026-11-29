@@ -12,9 +12,17 @@ app.use(cors())
 app.use(bodyParser.json());
 
 // MongoDB Connection
-mongoose.connect('mongodb://localhost:27017/blogDB').then(()=>{
+const mongoUri = process.env.MONGODB_URI;
+
+if (!mongoUri) {
+  console.error('MONGODB_URI environment variable is required');
+} else {
+  mongoose.connect(mongoUri).then(()=>{
     console.log("Connection Successfull")
-})
+  }).catch((err)=>{
+    console.error("MongoDB connection failed", err)
+  });
+}
 
 
 // Define Schema
@@ -77,5 +85,8 @@ app.post('/api/blogs', async (req, res) => {
   }
 });
 
-// Start server
-app.listen(5000, () => console.log('Server running on port 5000'));
+if (require.main === module) {
+  app.listen(process.env.PORT || 5000, () => console.log(`Server running on port ${process.env.PORT || 5000}`));
+}
+
+module.exports = app;
