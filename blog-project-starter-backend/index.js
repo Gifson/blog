@@ -4,9 +4,19 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const mongoose = require('mongoose');
 const cors = require("cors")
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 
 const app = express();
 app.use(cors())
+
+const firebaseAdminOptions = {
+  projectId: process.env.FIREBASE_PROJECT_ID || 'blog-app-d2b6e'
+};
+if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+  firebaseAdminOptions.credential = cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT));
+}
+initializeApp(firebaseAdminOptions);
 
 // Middleware
 app.use(bodyParser.json());
@@ -34,6 +44,25 @@ const blogSchema = new mongoose.Schema({
 });
 
 const Blog = mongoose.model('Blog', blogSchema);
+
+const ADMIN_UID = process.env.ADMIN_UID || "5Li4eEIlfgWt27OIQhBU7zfYtIz1";
+
+const verifyAdmin = async (req, res, next) => {
+  const authorization = req.headers.authorization;
+  if (!authorization?.startsWith('Bearer ')) {
+    return res.status(401).json({ message: 'Admin authentication required' });
+  }
+
+  try {
+    const decodedToken = await getAuth().verifyIdToken(authorization.slice(7));
+    if (decodedToken.uid !== ADMIN_UID) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    next();
+  } catch (err) {
+    res.status(401).json({ message: 'Invalid authentication token' });
+  }
+};
 
 // Routes
 app.get('/api/blogs', async (req, res) => {
@@ -67,8 +96,39 @@ app.patch('/api/blogs/like/:id', async (req, res) => {
     }
   });
 
+app.put('/api/blogs/:id', verifyAdmin, async (req, res) => {
+  try {
+    const updatedBlog = await Blog.findByIdAndUpdate(
+      req.params.id,
+      {
+        newTitle: req.body.newTitle,
+        newContent: req.body.newContent
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedBlog) {
+      return res.status(404).json({ message: 'Blog not found' });
+    }
+    res.json(updatedBlog);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
 
-app.post('/api/blogs', async (req, res) => {
+app.delete('/api/blogs/:id', verifyAdmin, async (req, res) => {
+  try {
+    const deletedBlog = await Blog.findByIdAndDelete(req.params.id);
+    if (!deletedBlog) {
+      return res.status(404).json({ message: 'Blog not found' });
+    }
+    res.json(deletedBlog);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+
+app.post('/api/blogs', verifyAdmin, async (req, res) => {
 
   const blog = new Blog({
     newTitle: req.body.newTitle,
