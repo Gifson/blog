@@ -1,5 +1,8 @@
 // server.js
 
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+
 const express = require('express');
 const bodyParser = require('body-parser');
 const mongoose = require('mongoose');
@@ -25,12 +28,12 @@ app.use(bodyParser.json());
 const mongoUri = process.env.MONGODB_URI;
 
 if (!mongoUri) {
-  console.error('MONGODB_URI environment variable is required');
+  console.error('MONGODB_URI is required. Set it in blog-project-starter-backend/.env or your deployment environment.');
 } else {
-  mongoose.connect(mongoUri).then(()=>{
-    console.log("Connection Successfull")
+  mongoose.connect(mongoUri).then(() => {
+    console.log('Connected to MongoDB Atlas');
   }).catch((err)=>{
-    console.error("MongoDB connection failed", err)
+    console.error('MongoDB connection failed', err.message);
   });
 }
 
