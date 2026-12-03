@@ -67,19 +67,6 @@ app.patch('/api/blogs/like/:id', async (req, res) => {
     }
   });
 
-app.delete('/api/blogs/:id', async (req, res) => {
-  try {
-    const deletedBlog = await Blog.findByIdAndDelete(req.params.id);
-    if (!deletedBlog) {
-      return res.status(404).json({ message: 'Blog not found' });
-    }
-
-    res.json(deletedBlog);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
 
 app.post('/api/blogs', async (req, res) => {
 

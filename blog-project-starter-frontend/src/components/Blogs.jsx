@@ -48,21 +48,6 @@ function Blogs() {
         }
     };
 
-    const handleDelete = async (blogId) => {
-        if (!window.confirm('Are you sure you want to delete this blog?')) {
-            return;
-        }
-
-        try {
-            const response = await axios.delete(`/api/blogs/${blogId}`);
-            if (response.status === 200) {
-                setBlogs((currentBlogs) => currentBlogs.filter((blog) => blog._id !== blogId));
-            }
-        } catch (error) {
-            console.error('Error deleting the blog post:', error);
-        }
-    };
-
     const handleNewBlogSubmit = (event) => {
         event.preventDefault(); // Prevent form from refreshing the page
         const today = new Date();
@@ -127,15 +112,6 @@ function Blogs() {
                         <p className="blog-content text-gray-600 mb-4">{blog.newContent}</p>
                         <span className="text-blue-500 cursor-pointer" onClick={() => handleLike(blog._id)}>Like</span>
                         <span className="ml-2">{blog.likes} Likes</span>
-                        {admin &&
-                            <button
-                                type="button"
-                                onClick={() => handleDelete(blog._id)}
-                                className="ml-4 bg-red-500 text-white px-3 py-1 rounded hover:bg-red-600"
-                            >
-                                Delete
-                            </button>
-                        }
                     </div>
                 ))}
             </div>
