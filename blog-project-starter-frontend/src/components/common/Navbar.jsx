@@ -14,13 +14,8 @@ function Navbar() {
         });
     }, []);
 
-    async function logout() {
-        try {
-            await signOut(auth);
-            navigate("/signup");
-        } catch (error) {
-            console.error("Error signing out:", error);
-        }
+    function logout() {
+        signOut(auth);
     }
 
     
