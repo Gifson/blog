@@ -1,145 +1,437 @@
 
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+
+require('dotenv').config({
+  path: path.join(__dirname, '.env')
+});
 
 const express = require('express');
-const bodyParser = require('body-parser');
 const mongoose = require('mongoose');
-const cors = require("cors")
-const { initializeApp, cert } = require('firebase-admin/app');
-const { getAuth } = require('firebase-admin/auth');
+const cors = require('cors');
+
+const {
+  initializeApp,
+  cert,
+  getApps
+} = require('firebase-admin/app');
+
+const {
+  getAuth
+} = require('firebase-admin/auth');
 
 const app = express();
-app.use(cors())
 
-// Middleware
-app.use(bodyParser.json());
+// =====================================
+// MIDDLEWARE
+// =====================================
 
-// MongoDB Connection
-const mongoUri = process.env.MONGODB_URI;
+app.use(cors());
+app.use(express.json());
 
-if (!mongoUri) {
-  console.error('MONGODB_URI environment variable is required');
-} else {
-  mongoose.connect(mongoUri).then(()=>{
-    console.log("Connection Successfull")
-  }).catch((err)=>{
-    console.error("MongoDB connection failed", err)
-  });
+// =====================================
+// FIREBASE ADMIN INITIALIZATION
+// =====================================
+
+let firebaseAdminAuth = null;
+
+try {
+  const serviceAccountValue =
+    process.env.FIREBASE_SERVICE_ACCOUNT;
+
+  if (!serviceAccountValue) {
+    console.error(
+      'FIREBASE_SERVICE_ACCOUNT is missing'
+    );
+  } else {
+    const serviceAccount =
+      JSON.parse(serviceAccountValue);
+
+    let firebaseApp = getApps().find(
+      item => item.name === 'blog-admin'
+    );
+
+    if (!firebaseApp) {
+      firebaseApp = initializeApp(
+        {
+          credential: cert(serviceAccount),
+          projectId:
+            process.env.FIREBASE_PROJECT_ID ||
+            serviceAccount.project_id ||
+            'blog-app-d2b6e'
+        },
+        'blog-admin'
+      );
+    }
+
+    firebaseAdminAuth = getAuth(firebaseApp);
+
+    console.log('Firebase Admin initialized');
+  }
+} catch (error) {
+  console.error(
+    'Firebase initialization failed:',
+    error.message
+  );
 }
 
+// =====================================
+// MONGODB CONNECTION
+// =====================================
 
-// Define Schema
-const blogSchema = new mongoose.Schema({
-  newTitle: String,
-  newContent: String,
-  date:String,
-  likes:Number
-});
+let mongoConnectionPromise = null;
 
-const Blog = mongoose.model('Blog', blogSchema);
+const connectDB = async () => {
 
-const ADMIN_UID = '5Li4eEIlfgWt27OIQhBU7zfYtIz1';
-const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT
-  ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
-  : null;
-const firebaseAdminAuth = serviceAccount
-  ? getAuth(initializeApp({ credential: cert(serviceAccount) }, 'blog-admin'))
-  : null;
-
-const requireAdmin = async (req, res, next) => {
-  if (!firebaseAdminAuth) {
-    return res.status(503).json({ message: 'Admin deletion is not configured on the server' });
+  if (mongoose.connection.readyState === 1) {
+    return;
   }
 
-  const authorization = req.get('Authorization') || '';
-  const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!tokenMatch) {
-    return res.status(401).json({ message: 'Authentication is required' });
+  if (!process.env.MONGODB_URI) {
+    throw new Error('MONGODB_URI is missing');
   }
 
-  let decodedToken;
-  try {
-    decodedToken = await firebaseAdminAuth.verifyIdToken(tokenMatch[1]);
-  } catch (err) {
-    return res.status(401).json({ message: 'Invalid or expired authentication token' });
+  if (!mongoConnectionPromise) {
+
+    mongoConnectionPromise = mongoose.connect(
+      process.env.MONGODB_URI.trim(),
+      {
+        serverSelectionTimeoutMS: 15000
+      }
+    ).catch(error => {
+
+      mongoConnectionPromise = null;
+
+      throw error;
+    });
   }
 
-  if (decodedToken.uid !== ADMIN_UID) {
-    return res.status(403).json({ message: 'Only the admin can delete blog posts' });
-  }
+  await mongoConnectionPromise;
 
-  return next();
+  console.log('MongoDB connected successfully');
 };
 
-// Routes
-app.get('/api/blogs', async (req, res) => {
+// Connect before handling API requests
+app.use('/api', async (req, res, next) => {
+
   try {
-    const blogs = await Blog.find({});
-    console.log(blogs)
-    res.send(blogs)
-  } catch (err) {
-    res.status(500).json({ message: err.message });
+    await connectDB();
+    next();
+
+  } catch (error) {
+
+    console.error(
+      'MongoDB connection failed:',
+      error.message
+    );
+
+    res.status(503).json({
+      message: 'Database connection unavailable'
+    });
   }
 });
 
+// =====================================
+// BLOG SCHEMA
+// =====================================
+
+const blogSchema = new mongoose.Schema({
+
+  newTitle: {
+    type: String,
+    required: true,
+    trim: true
+  },
+
+  newContent: {
+    type: String,
+    required: true
+  },
+
+  date: {
+    type: String
+  },
+
+  likes: {
+    type: Number,
+    default: 0
+  }
+
+});
+
+const Blog =
+  mongoose.models.Blog ||
+  mongoose.model('Blog', blogSchema);
+
+// =====================================
+// ADMIN CONFIGURATION
+// =====================================
+
+const ADMIN_UID =
+  process.env.ADMIN_UID ||
+  '5Li4eEIlfgWt27OIQhBU7zfYtIz1';
+
+// =====================================
+// ADMIN AUTHENTICATION MIDDLEWARE
+// =====================================
+
+const requireAdmin = async (req, res, next) => {
+
+  if (!firebaseAdminAuth) {
+
+    return res.status(503).json({
+      message:
+        'Firebase Admin is not configured on the server'
+    });
+  }
+
+  const authorization =
+    req.get('Authorization') || '';
+
+  const tokenMatch =
+    authorization.match(/^Bearer\s+(.+)$/i);
+
+  if (!tokenMatch) {
+
+    return res.status(401).json({
+      message: 'Authentication token required'
+    });
+  }
+
+  try {
+
+    const decodedToken =
+      await firebaseAdminAuth.verifyIdToken(
+        tokenMatch[1]
+      );
+
+    if (decodedToken.uid !== ADMIN_UID) {
+
+      return res.status(403).json({
+        message: 'Only the admin can perform this action'
+      });
+    }
+
+    next();
+
+  } catch (error) {
+
+    console.error(
+      'Firebase authentication error:',
+      error.message
+    );
+
+    return res.status(401).json({
+      message: 'Invalid or expired authentication token'
+    });
+  }
+};
+
+// =====================================
+// GET ALL BLOGS - PUBLIC
+// =====================================
+
+app.get('/api/blogs', async (req, res) => {
+
+  try {
+
+    const blogs = await Blog.find({})
+      .sort({ _id: -1 });
+
+    res.status(200).json(blogs);
+
+  } catch (error) {
+
+    console.error(
+      'Fetch blogs error:',
+      error.message
+    );
+
+    res.status(500).json({
+      message: 'Unable to fetch blogs'
+    });
+  }
+});
+
+// =====================================
+// LIKE BLOG - PUBLIC
+// =====================================
 
 app.patch('/api/blogs/like/:id', async (req, res) => {
-    try {
-      const blog = await Blog.findById(req.params.id);
-      if (!blog) {
-        return res.status(404).json({ message: 'Blog not found' });
-      }
-  
-      // Increment the likes of the blog post
-      const updatedBlog = await Blog.findByIdAndUpdate(
+
+  try {
+
+    if (!mongoose.isValidObjectId(req.params.id)) {
+
+      return res.status(400).json({
+        message: 'Invalid blog ID'
+      });
+    }
+
+    const updatedBlog =
+      await Blog.findByIdAndUpdate(
         req.params.id,
-        { $inc: { likes: 1 } },
-        { new: true } // This option returns the modified document rather than the original
+        {
+          $inc: { likes: 1 }
+        },
+        {
+          new: true,
+          runValidators: true
+        }
       );
-  
-      res.json(updatedBlog);
-    } catch (err) {
-      res.status(500).json({ message: err.message });
+
+    if (!updatedBlog) {
+
+      return res.status(404).json({
+        message: 'Blog not found'
+      });
     }
-  });
 
+    res.status(200).json(updatedBlog);
 
-app.post('/api/blogs', async (req, res) => {
+  } catch (error) {
 
-  const blog = new Blog({
-    newTitle: req.body.newTitle,
-    newContent: req.body.newContent,
-    date:req.body.date,
-    likes:req.body.likes
-  });
+    console.error(
+      'Like blog error:',
+      error.message
+    );
 
-  try {
-    const newBlog = await blog.save();
-    res.status(201).json(newBlog);
-  } catch (err) {
-    res.status(400).json({ message: err.message });
+    res.status(500).json({
+      message: 'Unable to like blog'
+    });
   }
 });
 
-app.delete('/api/blogs/:id', requireAdmin, async (req, res) => {
-  try {
-    const deletedBlog = await Blog.findByIdAndDelete(req.params.id);
-    if (!deletedBlog) {
-      return res.status(404).json({ message: 'Blog not found' });
-    }
+// =====================================
+// ADD BLOG - ADMIN ONLY
+// =====================================
 
-    return res.status(204).end();
-  } catch (err) {
-    if (err.name === 'CastError') {
-      return res.status(400).json({ message: 'Invalid blog ID' });
+app.post(
+  '/api/blogs',
+  requireAdmin,
+  async (req, res) => {
+
+    try {
+
+      const {
+        newTitle,
+        newContent,
+        date
+      } = req.body;
+
+      if (
+        typeof newTitle !== 'string' ||
+        !newTitle.trim() ||
+        typeof newContent !== 'string' ||
+        !newContent.trim()
+      ) {
+
+        return res.status(400).json({
+          message: 'Blog title and content are required'
+        });
+      }
+
+      const newBlog = await Blog.create({
+
+        newTitle: newTitle.trim(),
+
+        newContent: newContent.trim(),
+
+        date: date || new Date().toLocaleDateString(
+          'en-US',
+          {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric'
+          }
+        ),
+
+        likes: 0
+
+      });
+
+      res.status(201).json(newBlog);
+
+    } catch (error) {
+
+      console.error(
+        'Add blog error:',
+        error.message
+      );
+
+      res.status(500).json({
+        message: 'Unable to create blog'
+      });
     }
-    return res.status(500).json({ message: err.message });
   }
-});
+);
+
+// =====================================
+// DELETE BLOG - ADMIN ONLY
+// =====================================
+
+app.delete(
+  '/api/blogs/:id',
+  requireAdmin,
+  async (req, res) => {
+
+    try {
+
+      if (!mongoose.isValidObjectId(req.params.id)) {
+
+        return res.status(400).json({
+          message: 'Invalid blog ID'
+        });
+      }
+
+      const deletedBlog =
+        await Blog.findByIdAndDelete(
+          req.params.id
+        );
+
+      if (!deletedBlog) {
+
+        return res.status(404).json({
+          message: 'Blog not found'
+        });
+      }
+
+      res.status(200).json({
+
+        message: 'Blog deleted successfully',
+
+        id: deletedBlog._id
+
+      });
+
+    } catch (error) {
+
+      console.error(
+        'Delete blog error:',
+        error.message
+      );
+
+      res.status(500).json({
+        message: 'Unable to delete blog'
+      });
+    }
+  }
+);
+
+// =====================================
+// SERVER START
+// =====================================
 
 if (require.main === module) {
-  app.listen(process.env.PORT || 5000, () => console.log(`Server running on port ${process.env.PORT || 5000}`));
+
+  const PORT = process.env.PORT || 5000;
+
+  app.listen(PORT, () => {
+
+    console.log(
+      `Server running on port ${PORT}`
+    );
+
+  });
 }
 
 module.exports = app;
