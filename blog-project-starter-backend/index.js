@@ -26,68 +26,19 @@ app.use(express.json());
 let firebaseAdminAuth = null;
 
 try {
-  let serviceAccount = null;
-
-  // Option 1: Complete service account JSON
   const rawServiceAccount =
     process.env.FIREBASE_SERVICE_ACCOUNT;
 
-  if (rawServiceAccount) {
-    try {
-      serviceAccount = JSON.parse(
-        rawServiceAccount.trim()
-      );
-    } catch (error) {
-      throw new Error(
-        "Invalid FIREBASE_SERVICE_ACCOUNT JSON: " +
-        error.message
-      );
-    }
-  }
-
-  // Option 2: Separate environment variables
-  if (!serviceAccount) {
-    const clientEmail =
-      process.env.FIREBASE_CLIENT_EMAIL ||
-      process.env.client_email;
-
-    const privateKey =
-      process.env.FIREBASE_PRIVATE_KEY;
-
-    if (clientEmail && privateKey) {
-      serviceAccount = {
-        type: "service_account",
-        project_id: process.env.FIREBASE_PROJECT_ID,
-        client_email: clientEmail,
-        private_key: privateKey
-      };
-    }
-  }
-
-  // Validate service account
-  if (!serviceAccount) {
+  if (!rawServiceAccount) {
     throw new Error(
-      "Firebase service account credentials are missing"
+      "FIREBASE_SERVICE_ACCOUNT is missing"
     );
   }
 
-  if (
-    typeof serviceAccount.client_email !== "string" ||
-    !serviceAccount.client_email.trim()
-  ) {
-    throw new Error(
-      "Firebase client_email is missing or invalid"
-    );
-  }
-
-  if (
-    typeof serviceAccount.private_key !== "string" ||
-    !serviceAccount.private_key.trim()
-  ) {
-    throw new Error(
-      "Firebase private_key is missing or invalid"
-    );
-  }
+  // Parse complete service account JSON
+  const serviceAccount = JSON.parse(
+    rawServiceAccount.trim()
+  );
 
   const projectId =
     process.env.FIREBASE_PROJECT_ID ||
@@ -99,7 +50,16 @@ try {
     );
   }
 
-  // Restore newlines in private key
+  if (
+    !serviceAccount.client_email ||
+    !serviceAccount.private_key
+  ) {
+    throw new Error(
+      "Invalid Firebase service account credentials"
+    );
+  }
+
+  // Restore private key newlines
   const credentials = {
     ...serviceAccount,
     project_id: projectId,
@@ -109,12 +69,12 @@ try {
     )
   };
 
-  // Reuse existing Firebase app
-  let firebaseApp = admin.apps.find(
-    item => item.name === "blog-admin"
-  );
+  // Get existing named app or initialize it
+  let firebaseApp;
 
-  if (!firebaseApp) {
+  try {
+    firebaseApp = admin.app("blog-admin");
+  } catch (error) {
     firebaseApp = admin.initializeApp(
       {
         credential: admin.credential.cert(credentials),
@@ -132,7 +92,7 @@ try {
   );
 
   console.log(
-    "Firebase project:",
+    "Firebase Project:",
     projectId
   );
 
@@ -182,7 +142,6 @@ app.use("/api", async (req, res, next) => {
   try {
     await connectDB();
     next();
-
   } catch (error) {
     console.error(
       "MongoDB connection failed:",
@@ -232,7 +191,9 @@ const Blog =
 const ADMIN_UID = process.env.ADMIN_UID;
 
 if (!ADMIN_UID) {
-  console.error("ADMIN_UID environment variable is missing");
+  console.error(
+    "ADMIN_UID environment variable is missing"
+  );
 }
 
 // =====================================
@@ -273,7 +234,8 @@ const requireAdmin = async (req, res, next) => {
 
     if (decodedToken.uid !== ADMIN_UID) {
       return res.status(403).json({
-        message: "Only the admin can perform this action"
+        message:
+          "Only the admin can perform this action"
       });
     }
 
@@ -391,7 +353,6 @@ app.post(
 
       const newBlog = await Blog.create({
         newTitle: newTitle.trim(),
-
         newContent: newContent.trim(),
 
         date: date || new Date().toLocaleDateString(
