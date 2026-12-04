@@ -7,6 +7,8 @@ function Blogs() {
 
     const [blogs, setBlogs] = useState([]);
     const [admin, setAdmin] = useState(false);
+    const [deletingBlogId, setDeletingBlogId] = useState(null);
+    const adminUid = "5Li4eEIlfgWt27OIQhBU7zfYtIz1";
 
     useEffect(() => {
         window.scrollTo(0, 0);
@@ -45,6 +47,33 @@ function Blogs() {
             }
         } catch (error) {
             console.error('Error liking the blog post:', error);
+        }
+    };
+
+    const handleDelete = async (blog) => {
+        if (!window.confirm(`Delete "${blog.newTitle}"? This cannot be undone.`)) {
+            return;
+        }
+
+        const user = auth.currentUser;
+        if (!user || user.uid !== adminUid) {
+            setAdmin(false);
+            window.alert('Please sign in as the admin to delete blog posts.');
+            return;
+        }
+
+        setDeletingBlogId(blog._id);
+        try {
+            const idToken = await user.getIdToken();
+            await axios.delete(`/api/blogs/${blog._id}`, {
+                headers: { Authorization: `Bearer ${idToken}` }
+            });
+            setBlogs((currentBlogs) => currentBlogs.filter((currentBlog) => currentBlog._id !== blog._id));
+        } catch (error) {
+            console.error('Error deleting the blog post:', error);
+            window.alert(error.response?.data?.message || 'Unable to delete the blog post. Please try again.');
+        } finally {
+            setDeletingBlogId(null);
         }
     };
 
@@ -112,6 +141,16 @@ function Blogs() {
                         <p className="blog-content text-gray-600 mb-4">{blog.newContent}</p>
                         <span className="text-blue-500 cursor-pointer" onClick={() => handleLike(blog._id)}>Like</span>
                         <span className="ml-2">{blog.likes} Likes</span>
+                        {admin && (
+                            <button
+                                type="button"
+                                className="ml-4 text-red-600 hover:text-red-800 disabled:opacity-50"
+                                onClick={() => handleDelete(blog)}
+                                disabled={deletingBlogId === blog._id}
+                            >
+                                {deletingBlogId === blog._id ? 'Deleting...' : 'Delete'}
+                            </button>
+                        )}
                     </div>
                 ))}
             </div>
