@@ -13,7 +13,6 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 
-// Modular Firebase Admin SDK
 const {
   initializeApp,
   getApps,
@@ -35,7 +34,7 @@ app.use(express.json());
 
 // =====================================
 // FIREBASE ADMIN INITIALIZATION
-// Uses separate environment variables
+// Separate environment variables
 // =====================================
 
 let firebaseAdminAuth = null;
@@ -45,30 +44,56 @@ try {
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
 
+  // Check whether variables are available.
+  console.log("Firebase deployment diagnostics:", {
+    projectIdPresent: Boolean(projectId),
+    clientEmailPresent: Boolean(clientEmail),
+    privateKeyPresent: Boolean(rawPrivateKey)
+  });
+
   if (!projectId || !clientEmail || !rawPrivateKey) {
     throw new Error(
       "Missing Firebase environment variables. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY."
     );
   }
 
-  // Restore private key newlines.
+  // Restore private key newline characters.
   const privateKey = rawPrivateKey
     .replace(/\\n/g, "\n")
     .trim();
 
-  // Build Firebase service account credentials.
+  // Safe private key format checks.
+  console.log("Firebase private key diagnostics:", {
+    startsCorrectly: privateKey.startsWith(
+      "-----BEGIN PRIVATE KEY-----"
+    ),
+    endsCorrectly: privateKey.includes(
+      "-----END PRIVATE KEY-----"
+    )
+  });
+
+  if (
+    !privateKey.startsWith("-----BEGIN PRIVATE KEY-----") ||
+    !privateKey.includes("-----END PRIVATE KEY-----")
+  ) {
+    throw new Error(
+      "FIREBASE_PRIVATE_KEY does not have a valid PEM format"
+    );
+  }
+
+  // Build service account credentials.
   const serviceAccount = {
     project_id: projectId,
     client_email: clientEmail,
     private_key: privateKey
   };
 
-  // Find existing Firebase app.
+  // Find an existing Firebase app.
   let firebaseApp = getApps().find(
     (appInstance) => appInstance.name === "blog-admin"
   );
 
-  // Initialize Firebase app if it does not exist.
+  // Initialize Firebase app if necessary.
   if (!firebaseApp) {
     firebaseApp = initializeApp(
       {
@@ -82,14 +107,8 @@ try {
   // Initialize Firebase Authentication.
   firebaseAdminAuth = getAuth(firebaseApp);
 
-  console.log(
-    "Firebase Admin initialized successfully"
-  );
-
-  console.log(
-    "Firebase Project:",
-    projectId
-  );
+  console.log("Firebase Admin initialized successfully");
+  console.log("Firebase Project:", projectId);
 
 } catch (error) {
   firebaseAdminAuth = null;
@@ -195,15 +214,13 @@ if (!ADMIN_UID) {
 }
 
 // =====================================
-// ADMIN AUTHENTICATION MIDDLEWARE
+// ADMIN AUTHENTICATION
 // =====================================
 
 const requireAdmin = async (req, res, next) => {
-
   if (!firebaseAdminAuth) {
     return res.status(503).json({
-      message:
-        "Firebase Admin is not configured on the server"
+      message: "Firebase Admin is not configured on the server"
     });
   }
 
@@ -233,8 +250,7 @@ const requireAdmin = async (req, res, next) => {
 
     if (decodedToken.uid !== ADMIN_UID) {
       return res.status(403).json({
-        message:
-          "Only the admin can perform this action"
+        message: "Only the admin can perform this action"
       });
     }
 
@@ -247,8 +263,7 @@ const requireAdmin = async (req, res, next) => {
     );
 
     return res.status(401).json({
-      message:
-        "Invalid or expired authentication token"
+      message: "Invalid or expired authentication token"
     });
   }
 };
@@ -265,10 +280,7 @@ app.get("/api/blogs", async (req, res) => {
     return res.status(200).json(blogs);
 
   } catch (error) {
-    console.error(
-      "Fetch blogs error:",
-      error.message
-    );
+    console.error("Fetch blogs error:", error.message);
 
     return res.status(500).json({
       message: "Unable to fetch blogs"
@@ -280,48 +292,42 @@ app.get("/api/blogs", async (req, res) => {
 // LIKE BLOG - PUBLIC
 // =====================================
 
-app.patch(
-  "/api/blogs/like/:id",
-  async (req, res) => {
-    try {
-      if (!mongoose.isValidObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid blog ID"
-        });
-      }
-
-      const updatedBlog =
-        await Blog.findByIdAndUpdate(
-          req.params.id,
-          {
-            $inc: { likes: 1 }
-          },
-          {
-            new: true,
-            runValidators: true
-          }
-        );
-
-      if (!updatedBlog) {
-        return res.status(404).json({
-          message: "Blog not found"
-        });
-      }
-
-      return res.status(200).json(updatedBlog);
-
-    } catch (error) {
-      console.error(
-        "Like blog error:",
-        error.message
-      );
-
-      return res.status(500).json({
-        message: "Unable to like blog"
+app.patch("/api/blogs/like/:id", async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid blog ID"
       });
     }
+
+    const updatedBlog =
+      await Blog.findByIdAndUpdate(
+        req.params.id,
+        {
+          $inc: { likes: 1 }
+        },
+        {
+          new: true,
+          runValidators: true
+        }
+      );
+
+    if (!updatedBlog) {
+      return res.status(404).json({
+        message: "Blog not found"
+      });
+    }
+
+    return res.status(200).json(updatedBlog);
+
+  } catch (error) {
+    console.error("Like blog error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to like blog"
+    });
   }
-);
+});
 
 // =====================================
 // ADD BLOG - ADMIN ONLY
@@ -345,8 +351,7 @@ app.post(
         !newContent.trim()
       ) {
         return res.status(400).json({
-          message:
-            "Blog title and content are required"
+          message: "Blog title and content are required"
         });
       }
 
@@ -369,10 +374,7 @@ app.post(
       return res.status(201).json(newBlog);
 
     } catch (error) {
-      console.error(
-        "Add blog error:",
-        error.message
-      );
+      console.error("Add blog error:", error.message);
 
       return res.status(500).json({
         message: "Unable to create blog"
@@ -397,9 +399,7 @@ app.delete(
       }
 
       const deletedBlog =
-        await Blog.findByIdAndDelete(
-          req.params.id
-        );
+        await Blog.findByIdAndDelete(req.params.id);
 
       if (!deletedBlog) {
         return res.status(404).json({
@@ -413,10 +413,7 @@ app.delete(
       });
 
     } catch (error) {
-      console.error(
-        "Delete blog error:",
-        error.message
-      );
+      console.error("Delete blog error:", error.message);
 
       return res.status(500).json({
         message: "Unable to delete blog"
@@ -433,9 +430,7 @@ if (require.main === module) {
   const PORT = process.env.PORT || 5000;
 
   app.listen(PORT, () => {
-    console.log(
-      `Server running on port ${PORT}`
-    );
+    console.log(`Server running on port ${PORT}`);
   });
 }
 
