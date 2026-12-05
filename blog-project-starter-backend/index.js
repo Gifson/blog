@@ -1,6 +1,10 @@
 
 const path = require("path");
 
+// =====================================
+// ENVIRONMENT CONFIGURATION
+// =====================================
+
 require("dotenv").config({
   path: path.join(__dirname, ".env")
 });
@@ -8,7 +12,17 @@ require("dotenv").config({
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
-const admin = require("firebase-admin");
+
+// Modular Firebase Admin SDK
+const {
+  initializeApp,
+  getApps,
+  cert
+} = require("firebase-admin/app");
+
+const {
+  getAuth
+} = require("firebase-admin/auth");
 
 const app = express();
 
@@ -21,71 +35,52 @@ app.use(express.json());
 
 // =====================================
 // FIREBASE ADMIN INITIALIZATION
+// Uses separate environment variables
 // =====================================
 
 let firebaseAdminAuth = null;
 
 try {
-  const rawServiceAccount =
-    process.env.FIREBASE_SERVICE_ACCOUNT;
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
 
-  if (!rawServiceAccount) {
+  if (!projectId || !clientEmail || !rawPrivateKey) {
     throw new Error(
-      "FIREBASE_SERVICE_ACCOUNT is missing"
+      "Missing Firebase environment variables. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY."
     );
   }
 
-  // Parse complete service account JSON
-  const serviceAccount = JSON.parse(
-    rawServiceAccount.trim()
-  );
+  // Restore private key newlines.
+  const privateKey = rawPrivateKey
+    .replace(/\\n/g, "\n")
+    .trim();
 
-  const projectId =
-    process.env.FIREBASE_PROJECT_ID ||
-    serviceAccount.project_id;
-
-  if (!projectId) {
-    throw new Error(
-      "FIREBASE_PROJECT_ID is missing"
-    );
-  }
-
-  if (
-    !serviceAccount.client_email ||
-    !serviceAccount.private_key
-  ) {
-    throw new Error(
-      "Invalid Firebase service account credentials"
-    );
-  }
-
-  // Restore private key newlines
-  const credentials = {
-    ...serviceAccount,
+  // Build Firebase service account credentials.
+  const serviceAccount = {
     project_id: projectId,
-    private_key: serviceAccount.private_key.replace(
-      /\\n/g,
-      "\n"
-    )
+    client_email: clientEmail,
+    private_key: privateKey
   };
 
-  // Get existing named app or initialize it
-  let firebaseApp;
+  // Find existing Firebase app.
+  let firebaseApp = getApps().find(
+    (appInstance) => appInstance.name === "blog-admin"
+  );
 
-  try {
-    firebaseApp = admin.app("blog-admin");
-  } catch (error) {
-    firebaseApp = admin.initializeApp(
+  // Initialize Firebase app if it does not exist.
+  if (!firebaseApp) {
+    firebaseApp = initializeApp(
       {
-        credential: admin.credential.cert(credentials),
+        credential: cert(serviceAccount),
         projectId: projectId
       },
       "blog-admin"
     );
   }
 
-  // Initialize Firebase Authentication
-  firebaseAdminAuth = admin.auth(firebaseApp);
+  // Initialize Firebase Authentication.
+  firebaseAdminAuth = getAuth(firebaseApp);
 
   console.log(
     "Firebase Admin initialized successfully"
@@ -121,15 +116,14 @@ const connectDB = async () => {
   }
 
   if (!mongoConnectionPromise) {
-    mongoConnectionPromise = mongoose.connect(
-      process.env.MONGODB_URI.trim(),
-      {
+    mongoConnectionPromise = mongoose
+      .connect(process.env.MONGODB_URI.trim(), {
         serverSelectionTimeoutMS: 15000
-      }
-    ).catch(error => {
-      mongoConnectionPromise = null;
-      throw error;
-    });
+      })
+      .catch((error) => {
+        mongoConnectionPromise = null;
+        throw error;
+      });
   }
 
   await mongoConnectionPromise;
@@ -137,18 +131,22 @@ const connectDB = async () => {
   console.log("MongoDB connected successfully");
 };
 
-// Connect MongoDB before API requests
+// =====================================
+// DATABASE MIDDLEWARE
+// =====================================
+
 app.use("/api", async (req, res, next) => {
   try {
     await connectDB();
     next();
+
   } catch (error) {
     console.error(
       "MongoDB connection failed:",
       error.message
     );
 
-    res.status(503).json({
+    return res.status(503).json({
       message: "Database connection unavailable"
     });
   }
@@ -201,6 +199,7 @@ if (!ADMIN_UID) {
 // =====================================
 
 const requireAdmin = async (req, res, next) => {
+
   if (!firebaseAdminAuth) {
     return res.status(503).json({
       message:
@@ -263,7 +262,7 @@ app.get("/api/blogs", async (req, res) => {
     const blogs = await Blog.find({})
       .sort({ _id: -1 });
 
-    res.status(200).json(blogs);
+    return res.status(200).json(blogs);
 
   } catch (error) {
     console.error(
@@ -271,7 +270,7 @@ app.get("/api/blogs", async (req, res) => {
       error.message
     );
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Unable to fetch blogs"
     });
   }
@@ -309,7 +308,7 @@ app.patch(
         });
       }
 
-      res.status(200).json(updatedBlog);
+      return res.status(200).json(updatedBlog);
 
     } catch (error) {
       console.error(
@@ -317,7 +316,7 @@ app.patch(
         error.message
       );
 
-      res.status(500).json({
+      return res.status(500).json({
         message: "Unable to like blog"
       });
     }
@@ -367,7 +366,7 @@ app.post(
         likes: 0
       });
 
-      res.status(201).json(newBlog);
+      return res.status(201).json(newBlog);
 
     } catch (error) {
       console.error(
@@ -375,7 +374,7 @@ app.post(
         error.message
       );
 
-      res.status(500).json({
+      return res.status(500).json({
         message: "Unable to create blog"
       });
     }
@@ -408,7 +407,7 @@ app.delete(
         });
       }
 
-      res.status(200).json({
+      return res.status(200).json({
         message: "Blog deleted successfully",
         id: deletedBlog._id
       });
@@ -419,7 +418,7 @@ app.delete(
         error.message
       );
 
-      res.status(500).json({
+      return res.status(500).json({
         message: "Unable to delete blog"
       });
     }
