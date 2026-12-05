@@ -13,6 +13,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 
+// Firebase Admin imports - declare ONLY ONCE
 const {
   initializeApp,
   getApps,
@@ -34,7 +35,6 @@ app.use(express.json());
 
 // =====================================
 // FIREBASE ADMIN INITIALIZATION
-// Separate environment variables
 // =====================================
 
 let firebaseAdminAuth = null;
@@ -44,7 +44,6 @@ try {
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
 
-  // Check whether variables are available.
   console.log("Firebase deployment diagnostics:", {
     projectIdPresent: Boolean(projectId),
     clientEmailPresent: Boolean(clientEmail),
@@ -53,16 +52,15 @@ try {
 
   if (!projectId || !clientEmail || !rawPrivateKey) {
     throw new Error(
-      "Missing Firebase environment variables. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY."
+      "Missing Firebase environment variables"
     );
   }
 
-  // Restore private key newline characters.
+  // Restore escaped newlines.
   const privateKey = rawPrivateKey
     .replace(/\\n/g, "\n")
     .trim();
 
-  // Safe private key format checks.
   console.log("Firebase private key diagnostics:", {
     startsCorrectly: privateKey.startsWith(
       "-----BEGIN PRIVATE KEY-----"
@@ -77,34 +75,32 @@ try {
     !privateKey.includes("-----END PRIVATE KEY-----")
   ) {
     throw new Error(
-      "FIREBASE_PRIVATE_KEY does not have a valid PEM format"
+      "FIREBASE_PRIVATE_KEY has an invalid PEM format"
     );
   }
 
-  // Build service account credentials.
   const serviceAccount = {
     project_id: projectId,
     client_email: clientEmail,
     private_key: privateKey
   };
 
-  // Find an existing Firebase app.
+  // Reuse existing Firebase app.
   let firebaseApp = getApps().find(
-    (appInstance) => appInstance.name === "blog-admin"
+    (item) => item.name === "blog-admin"
   );
 
-  // Initialize Firebase app if necessary.
+  // Initialize only if not already initialized.
   if (!firebaseApp) {
     firebaseApp = initializeApp(
       {
         credential: cert(serviceAccount),
-        projectId: projectId
+        projectId
       },
       "blog-admin"
     );
   }
 
-  // Initialize Firebase Authentication.
   firebaseAdminAuth = getAuth(firebaseApp);
 
   console.log("Firebase Admin initialized successfully");
@@ -208,9 +204,7 @@ const Blog =
 const ADMIN_UID = process.env.ADMIN_UID;
 
 if (!ADMIN_UID) {
-  console.error(
-    "ADMIN_UID environment variable is missing"
-  );
+  console.error("ADMIN_UID environment variable is missing");
 }
 
 // =====================================
@@ -230,11 +224,9 @@ const requireAdmin = async (req, res, next) => {
     });
   }
 
-  const authorization =
-    req.get("Authorization") || "";
+  const authorization = req.get("Authorization") || "";
 
-  const tokenMatch =
-    authorization.match(/^Bearer\s+(.+)$/i);
+  const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
 
   if (!tokenMatch) {
     return res.status(401).json({
@@ -244,9 +236,7 @@ const requireAdmin = async (req, res, next) => {
 
   try {
     const decodedToken =
-      await firebaseAdminAuth.verifyIdToken(
-        tokenMatch[1]
-      );
+      await firebaseAdminAuth.verifyIdToken(tokenMatch[1]);
 
     if (decodedToken.uid !== ADMIN_UID) {
       return res.status(403).json({
@@ -254,7 +244,7 @@ const requireAdmin = async (req, res, next) => {
       });
     }
 
-    next();
+    return next();
 
   } catch (error) {
     console.error(
@@ -274,8 +264,7 @@ const requireAdmin = async (req, res, next) => {
 
 app.get("/api/blogs", async (req, res) => {
   try {
-    const blogs = await Blog.find({})
-      .sort({ _id: -1 });
+    const blogs = await Blog.find({}).sort({ _id: -1 });
 
     return res.status(200).json(blogs);
 
@@ -300,17 +289,14 @@ app.patch("/api/blogs/like/:id", async (req, res) => {
       });
     }
 
-    const updatedBlog =
-      await Blog.findByIdAndUpdate(
-        req.params.id,
-        {
-          $inc: { likes: 1 }
-        },
-        {
-          new: true,
-          runValidators: true
-        }
-      );
+    const updatedBlog = await Blog.findByIdAndUpdate(
+      req.params.id,
+      { $inc: { likes: 1 } },
+      {
+        new: true,
+        runValidators: true
+      }
+    );
 
     if (!updatedBlog) {
       return res.status(404).json({
@@ -333,94 +319,83 @@ app.patch("/api/blogs/like/:id", async (req, res) => {
 // ADD BLOG - ADMIN ONLY
 // =====================================
 
-app.post(
-  "/api/blogs",
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const {
-        newTitle,
-        newContent,
-        date
-      } = req.body;
+app.post("/api/blogs", requireAdmin, async (req, res) => {
+  try {
+    const { newTitle, newContent, date } = req.body;
 
-      if (
-        typeof newTitle !== "string" ||
-        !newTitle.trim() ||
-        typeof newContent !== "string" ||
-        !newContent.trim()
-      ) {
-        return res.status(400).json({
-          message: "Blog title and content are required"
-        });
-      }
-
-      const newBlog = await Blog.create({
-        newTitle: newTitle.trim(),
-        newContent: newContent.trim(),
-
-        date: date || new Date().toLocaleDateString(
-          "en-US",
-          {
-            year: "numeric",
-            month: "long",
-            day: "numeric"
-          }
-        ),
-
-        likes: 0
-      });
-
-      return res.status(201).json(newBlog);
-
-    } catch (error) {
-      console.error("Add blog error:", error.message);
-
-      return res.status(500).json({
-        message: "Unable to create blog"
+    if (
+      typeof newTitle !== "string" ||
+      !newTitle.trim() ||
+      typeof newContent !== "string" ||
+      !newContent.trim()
+    ) {
+      return res.status(400).json({
+        message: "Blog title and content are required"
       });
     }
+
+    const newBlog = await Blog.create({
+      newTitle: newTitle.trim(),
+      newContent: newContent.trim(),
+
+      date: date || new Date().toLocaleDateString(
+        "en-US",
+        {
+          year: "numeric",
+          month: "long",
+          day: "numeric"
+        }
+      ),
+
+      likes: 0
+    });
+
+    return res.status(201).json(newBlog);
+
+  } catch (error) {
+    console.error("Add blog error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to create blog"
+    });
   }
-);
+});
 
 // =====================================
 // DELETE BLOG - ADMIN ONLY
 // =====================================
 
-app.delete(
-  "/api/blogs/:id",
-  requireAdmin,
-  async (req, res) => {
-    try {
-      if (!mongoose.isValidObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid blog ID"
-        });
-      }
-
-      const deletedBlog =
-        await Blog.findByIdAndDelete(req.params.id);
-
-      if (!deletedBlog) {
-        return res.status(404).json({
-          message: "Blog not found"
-        });
-      }
-
-      return res.status(200).json({
-        message: "Blog deleted successfully",
-        id: deletedBlog._id
-      });
-
-    } catch (error) {
-      console.error("Delete blog error:", error.message);
-
-      return res.status(500).json({
-        message: "Unable to delete blog"
+app.delete("/api/blogs/:id", requireAdmin, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid blog ID"
       });
     }
+
+    const deletedBlog = await Blog.findByIdAndDelete(
+      req.params.id
+    );
+
+    if (!deletedBlog) {
+      return res.status(404).json({
+        message: "Blog not found"
+      });
+    }
+
+    return res.status(200).json({
+      message: "Blog deleted successfully",
+      id: deletedBlog._id
+    });
+
+  } catch (error) {
+    console.error("Delete blog error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to delete blog"
+    });
   }
-);
+});
 
 // =====================================
 // SERVER START
